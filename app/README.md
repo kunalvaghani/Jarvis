@@ -1,5 +1,31 @@
 # Jarvis — local Windows voice assistant
 
+## Gmail: faster, more accurate reply drafts, recovers by itself — 2026-11-24 IST
+
+**Found:** the automatic reply drafter had not completed a run since 3 November. The Google sign-in expired (Google
+Cloud apps in Testing mode expire sign-ins every 7 days), the error was only written to a state file, and after a
+break the drafter looked at only the last 2 days, so the mail in between would never have been checked.
+
+**Now:**
+- **Recovers by itself:** when the sign-in fails, Jarvis says so once, in the transcript and on an island card, with
+  the one step that fixes it. Once Gmail is connected again it reports that and catches up on everything since its
+  last complete pass, up to the 30-day window.
+- **Accuracy:** most mail is decided from its headers alone: newsletters, bulk senders (`Feedback-ID`, Mailchimp,
+  SendGrid and similar headers), no-reply senders and group mail. Mail with an unsubscribe link is skipped. The model
+  is told whether you have ever written to the sender or are part of the conversation, and the rules now cover event
+  promotions, class or office announcements and client bulletins. A dry run on the 49 emails the old drafter had
+  decided (no drafts made): the old drafter made 12 drafts, about 3 of them right; the new rules make 2–3, 2 clearly
+  right, at most one newsletter from a known consultant wrong (it varies between runs), and none missed. The
+  ground truth is a judgement from sender and subject; a few emails were ambiguous and are not scored.
+- **No size failures:** only the text parts of an email are read; attachments stay in Gmail.
+- **Speed:** headers for all new mail are fetched on 8 connections at once, and the body only for the few
+  candidates. The saved sign-in is decrypted once and reused (400 ms → 0.2 ms per Gmail tool call). A 10-message
+  search with sender, subject and date takes 2.9 s instead of 5.7 s.
+
+**Still needs you:** the sign-in expires every 7 days until the Google Cloud app is published ("In production") on
+its OAuth consent screen; publishing an unverified personal app keeps the sign-in valid. Until then, run
+`launchers/Connect Jarvis Gmail API.cmd` when Jarvis says Gmail needs you. Drafts are never sent automatically.
+
 ## Continuous voice conversation and faster hand-offs — 2026-11-24 IST
 
 Click **Start listening** once and talk: Jarvis stays awake with no wake word until you say "go to sleep" or "stop listening". Talk over it at any time: on speakers its voice stops once you have said about three words that are not its own reply (two on headphones), and your finished sentence is the next request. Conversation and tasks are told apart before any planning; tasks run in the background queue while the conversation continues, a task still running after 1.2 s gets a spoken "On it." (from the voice cache, instant), and the result is spoken when it is done.

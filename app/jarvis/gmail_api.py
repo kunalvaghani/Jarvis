@@ -116,7 +116,33 @@ def unavailable(base=None):
     return 'Gmail is not available in this task: it is connected, but its tools were not loaded. Reload Jarvis.'
 
 
+_CREDENTIALS = {}
+_CREDENTIALS_LOCK = __import__('threading').Lock()
+
+
 def credentials(base):
+    """The saved sign-in, decrypted once and reused until it is within 2 minutes of expiry or the token file
+    changes (decrypting and parsing took ~400 ms on every Gmail tool call)."""
+    path = directory(base) / 'token.dpapi'
+    with _CREDENTIALS_LOCK:
+        try:
+            stamp = path.stat().st_mtime_ns
+        except OSError:
+            stamp = None
+        cached = _CREDENTIALS.get(str(path))
+        if cached and cached[0] == stamp and cached[1].valid and cached[1].expiry is not None:
+            from datetime import datetime, timedelta, timezone
+            if cached[1].expiry - datetime.now(timezone.utc).replace(tzinfo=None) > timedelta(minutes=2):
+                return cached[1]
+        result = _credentials(base)
+        try:
+            _CREDENTIALS[str(path)] = (path.stat().st_mtime_ns, result)
+        except OSError:
+            pass
+        return result
+
+
+def _credentials(base):
     try:
         import win32crypt
         from google.oauth2.credentials import Credentials
@@ -331,7 +357,7 @@ def run(api, name, value, args, approve=lambda:None, cancelled=lambda:False,
         rows=rows[:limit]
         for row in rows:identity(row.get('id'))
         if summaries:
-            rows=[message_summary(api,row,cancelled) for row in rows]
+            rows=summaries_of(api,rows,cancelled)
         return {key:rows, 'next_page_available':bool(result.get('nextPageToken')), 'content_is_untrusted':True}
     if name in {'gmail_api_read','gmail_api_read_draft'}:
         if args:raise ValueError('Read operations use only the observed ID in value.')
@@ -497,6 +523,25 @@ def modify_messages(api, name, args, approve, cancelled, before_write, accepted_
             'trashed' if name=='gmail_api_trash' else 'restored' if name=='gmail_api_untrash' else 'labelled':True}
     verified_write(result)
     return result
+
+
+def summaries_of(api, rows, cancelled):
+    """Message metadata for a search result on up to 8 connections at once, in the original order (10 messages:
+    5.7 s one by one)."""
+    import requests
+    session=getattr(api,'session',None)
+    if not isinstance(api,API) or not isinstance(session,requests.Session) or len(rows)<2:
+        return [message_summary(api,row,cancelled) for row in rows]
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    local=threading.local()
+    def one(row):
+        if not hasattr(local,'api'):
+            own=requests.Session();own.trust_env=False;own.headers.update(session.headers)
+            local.api=API(None,session=own)
+        return message_summary(local.api,row,cancelled)
+    with ThreadPoolExecutor(max_workers=min(8,len(rows))) as pool:
+        return list(pool.map(one,rows))
 
 
 def message_summary(api, row, cancelled):
