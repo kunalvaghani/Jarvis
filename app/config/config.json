@@ -1688,7 +1688,8 @@
     "max_cpu_percent": 95,
     "quiet_start_hour": 22,
     "quiet_end_hour": 8,
-    "prevent_sleep": false
+    "prevent_sleep": false,
+    "resume_queued_minutes": 30
   },
   "engineering_judgment": {
     "enabled": true,

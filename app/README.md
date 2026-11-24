@@ -1,5 +1,9 @@
 # Jarvis — local Windows voice assistant
 
+## Old queued tasks no longer start by themselves — 2026-11-24 IST
+
+At startup, queued work that has not changed for more than `task_queue.resume_queued_minutes` (default 30) is paused instead of run, and Jarvis says how many tasks it paused. Cause: a project task queued on 2026-10-24 started by itself a month later, held the GPU model for the whole session, and so speech recognition could not load and typed questions got no answer. Nothing is cancelled or deleted: "show task queue" lists the paused tasks, "continue the previous task" or "resume the <name> task" runs one. A restart within 30 minutes still continues its queue. Rollback: set `resume_queued_minutes` very high (for example 1000000).
+
 ## Gmail: faster, more accurate reply drafts, recovers by itself — 2026-11-24 IST
 
 **Found:** the automatic reply drafter had not completed a run since 3 November. The Google sign-in expired (Google

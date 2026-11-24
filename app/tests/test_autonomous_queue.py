@@ -693,3 +693,29 @@ def test_explicit_queue_task_does_not_answer_pending_whatsapp_free_text(tmp_path
         engine.feed('Fixture Contact',final=True)
         assert prompt.ready.is_set() and prompt.answer=='Fixture Contact'
     finally:actions.close()
+
+
+def test_startup_pauses_leftover_queued_work_but_keeps_recent_work(tmp_path):
+    # 2026-11-24: a task queued a month earlier started by itself, held the GPU and blocked voice and answers.
+    now = time.time()
+    seeded = TaskStore(tmp_path/'queue.sqlite3', clock=lambda: now - 31*86400)
+    scheduler = ScheduledQueue(seeded, clock=seeded.clock)
+    old, _ = add(scheduler, 'review the calculator project')
+    seeded.clock = lambda: now - 60
+    recent, _ = add(scheduler, 'open notepad', kind='open')
+    seeded.setting('paused', True)  # Keep the lanes from dispatching during the assertion.
+    seeded.db.close()
+    reports = []
+    actions = SimpleNamespace(base=tmp_path, generation=0, closed=threading.Event(), thread=threading.Thread(),
+                              queue_lock=threading.Lock(), pending_tasks=[], report=lambda *a: reports.append(a))
+    ingress = TaskIngress(actions, tmp_path/'queue.sqlite3')
+    try:
+        ingress.start()
+        assert ingress.store.get(old)['state'] == 'PAUSED'
+        assert ingress.store.get(recent)['state'] == 'QUEUED'
+        assert old not in ingress.scheduler.items and recent in ingress.scheduler.items
+        assert any(kind == 'info' and '1 unfinished task' in text for kind, text in reports)
+        ingress.scheduler.control('resume', old)  # Still recoverable; nothing was cancelled.
+        assert ingress.store.get(old)['state'] == 'QUEUED' and old in ingress.scheduler.items
+    finally:
+        ingress.close(); ingress.close_storage()

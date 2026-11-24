@@ -82,6 +82,7 @@ class TaskIngress:
                 raise ValueError('Another Jarvis owns the durable task queue; no recovery or dispatch performed')
         self.started = True
         self.store.recover()
+        self._pause_leftovers()
         self.scheduler.restore(self.actions.generation)
         with self.actions.queue_lock:
             self.actions.pending_tasks.extend((item[2], item[1]) for item in self.scheduler.items.values())
@@ -90,6 +91,31 @@ class TaskIngress:
         self.background_thread.start()
         self.question_thread.start()
         self.research_thread.start()
+
+    def _pause_leftovers(self):
+        """Queued work untouched for longer than task_queue.resume_queued_minutes is paused at startup, not run.
+
+        2026-11-24: a project task queued on 10-24 started by itself a month later, held the GPU for the whole
+        session and blocked speech recognition and every answer. Paused tasks stay listed; "continue the previous
+        task" or "resume the <name> task" brings one back. Nothing is cancelled or deleted. Recent work (a restart
+        mid-session) still continues.
+        """
+        minutes = self.options.get('resume_queued_minutes', 30)
+        if type(minutes) not in (int, float) or minutes < 0:
+            raise ValueError('task_queue.resume_queued_minutes must be a non-negative number')
+        cutoff = self.store.clock() - minutes * 60
+        paused = 0
+        for row in self.store.rows(active=True):
+            if row['state'] in {'QUEUED', 'READY', 'WAITING_DEPENDENCY', 'RETRY_BACKOFF'} and row['updated'] < cutoff:
+                try:
+                    self.store.transition(row['id'], 'PAUSED', 'Left over from an earlier session; not resumed automatically',
+                                          expected={row['state']})
+                    paused += 1
+                except ValueError:
+                    continue  # RETRY_BACKOFF has no PAUSED edge; it stays as recorded.
+        if paused:
+            self.actions.report('info', f'{paused} unfinished task(s) from an earlier session are paused, not running. '
+                                        'Say "show task queue" to see them, or "continue the previous task" to run the latest.')
 
     def submit(self, command, expected_generation=None, idempotency_key=None, workflow=None, dependencies=None):
         if self.closed.is_set() or self.actions.closed.is_set():
