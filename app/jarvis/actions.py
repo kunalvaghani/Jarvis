@@ -378,6 +378,7 @@ class Actions:
             self.memory.enabled = False
             self.report("warning", "Obsidian memory could not start: " + str(exc))
         self.knowledge.start()
+        self._warm_intent_model()
         if self.ingress is not None:
             self.ingress.start()
         self.thread.start()
@@ -385,6 +386,13 @@ class Actions:
         self.realtime.start()
         self.self_evolution.start()
         self._start_mail_replies()
+
+    def _warm_intent_model(self):
+        """Load the CPU conversation-or-task model now, so the first unclear request is not a 3.7 s cold load."""
+        from .conversation_intent import model_kind
+        options = {'model': self.config.get('context_selector', {}).get('model', 'qwen3.5:0.8b'), 'timeout_seconds': 30.0}
+        threading.Thread(target=model_kind, args=('hello', options, self.closed.is_set), daemon=True,
+                         name='Jarvis intent warm-up').start()
 
     def _start_mail_replies(self):
         """Reply drafts on their own (jarvis/mail_replies.py; config mail_replies.enabled): never sends."""
@@ -460,8 +468,25 @@ class Actions:
             # Explicit answers and emergency controls never wait for classification.
             if command.kind in {'cloud_control','approval_answer','whatsapp_answer','stop_speaking','cancel_all','cancel_current','sleep','end_conversation'}:
                 return Actions._submit(self, command, expected_generation)
+            if self._answer_now(command):
+                return Actions._submit(self, command, expected_generation)
             return ingress.submit(command, expected_generation)
         return Actions._submit(self, command, expected_generation)
+
+    def _answer_now(self, command):
+        """The user's conversation is answered on the spot; only tasks go through the durable queue.
+
+        2026-11-24: every "how are you" was journalled, classified on the single ingress thread, then waited for
+        the question lane: 5-9 s before the answer even started, and a question typed before a restart was answered
+        24 minutes later. Talk has no side effects, so it goes straight to the conversation worker (its own queue,
+        cancelled by the generation like before). Unparsed speech is classified first, off this thread: chat comes
+        back here, a task goes to the queue. Replies Jarvis is waiting for (a pending question or open) keep the
+        queued path that resolves them.
+        """
+        if command.kind == 'ask':
+            return command.extra in ('', 'web')
+        return (command.kind == 'task' and command.extra == 'unparsed'
+                and not (getattr(self, 'pending_question', None) or getattr(self, 'pending_open', None)))
 
     def _submit(self, command, expected_generation=None):
         submission_generation = getattr(self, 'generation', 0)
@@ -675,7 +700,8 @@ class Actions:
                 threading.Thread(target=self._answer_document, args=(document, command.value), daemon=True,
                                  name="Jarvis document answer").start()
                 return
-            if getattr(self, 'ingress', None) is not None:
+            if getattr(self, 'ingress', None) is not None and getattr(self.ingress.local, 'identity', None):
+                # Already admitted (a workflow or awareness question): it keeps its durable question lane.
                 self.ingress.local.overrides = {**getattr(self.ingress.local, 'overrides', {}), 'lane': 'question',
                     'locks': ['conversation'], 'read_only': True, 'unattended': True}
                 self.ingress.enqueue((submission_generation, command, threading.Event()))
@@ -736,10 +762,29 @@ class Actions:
         generation = self.generation if generation is None else generation
         cancelled = lambda: self.closed.is_set() or generation != self.generation
         from .commands import Command
-        from .conversation_intent import quick_kind, model_kind
+        from .conversation_intent import quick_kind, model_kind, stripped
+        from .commands import parse
+        # "So I'll just cancel the task": without the lead-in it is a command Jarvis already knows. Running it as
+        # that command beats both a chat reply (what happened) and a free-form task plan.
+        # A request lead-in ("can you", "please") may give any known command; a first-person one ("I'll ...") only
+        # cancel/stop, because "I will call you later" is a statement about the user's plans.
+        whole = text.strip(' .!?').casefold()
+        for core, allowed in ((stripped(text, requests_only=True), None),
+                              (stripped(text), {'cancel_task', 'cancel_current', 'cancel_all', 'stop_speaking'})):
+            core = core.strip(' .!?')
+            if not core or core.casefold() == whole:
+                continue
+            try:
+                known = parse(core)
+            except ValueError:
+                continue
+            if known.kind != 'ask' and (allowed is None or known.kind in allowed) and not cancelled():
+                self.submit(known, expected_generation=generation)
+                return
         kind = quick_kind(text)
         if kind is None:
-            options = {'model': self.config.get('context_selector', {}).get('model', 'qwen3.5:0.8b'), 'timeout_seconds': 3.0}
+            # 5 s covers a cold load of the CPU model (3.7 s measured); the model is warmed at startup.
+            options = {'model': self.config.get('context_selector', {}).get('model', 'qwen3.5:0.8b'), 'timeout_seconds': 5.0}
             kind = model_kind(text, options, cancelled)
         if not cancelled():
             self.submit(Command('ask' if kind == 'chat' else 'task', text), expected_generation=generation)

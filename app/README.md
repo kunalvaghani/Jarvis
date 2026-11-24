@@ -1,5 +1,12 @@
 # Jarvis — local Windows voice assistant
 
+## Conversation answered on the spot; only tasks are queued — 2026-11-24 IST
+
+- Talk ("how are you", questions, unclear speech) no longer goes through the durable task queue. It used to be journalled, classified on the single intake thread and then wait for the question lane: 5-9 s before the answer started. It now goes straight to the conversation worker. Tasks still go through the queue, with approvals and journal as before. A question asked inside a workflow keeps its durable lane.
+- On the GPU, live conversation (`question`, now 105) is admitted before background planning (100) and execution/coding (90). A running request is never interrupted.
+- Conversation or task: spoken lead-ins are stripped before the known commands are tried ("So I'll just cancel the task" now cancels; it used to get a chat reply). Request verbs such as remind, schedule, install, fix, cancel are recognised after a request lead-in ("can you", "please") without a model; statements about your own plans ("I will call you later") are not. The CPU classifier is loaded at startup and kept for 60 minutes; its limit is 5 s (a cold load took 3.7 s against the old 3 s limit, so unclear requests were treated as chat). On 20 sample phrases: 17 right before, 20 now, most decided without a model.
+- Rollback: revert this commit; no settings changed.
+
 ## Old queued tasks no longer start by themselves — 2026-11-24 IST
 
 At startup, queued work that has not changed for more than `task_queue.resume_queued_minutes` (default 30) is paused instead of run, and Jarvis says how many tasks it paused. Cause: a project task queued on 2026-10-24 started by itself a month later, held the GPU model for the whole session, and so speech recognition could not load and typed questions got no answer. Nothing is cancelled or deleted: "show task queue" lists the paused tasks, "continue the previous task" or "resume the <name> task" runs one. A restart within 30 minutes still continues its queue. Rollback: set `resume_queued_minutes` very high (for example 1000000).

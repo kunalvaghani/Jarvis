@@ -16,7 +16,9 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 BASE = Path(__file__).resolve().parents[1]
-PRIORITIES = {'speech':120, 'recognition':110, 'planner':100, 'execution':90, 'coding':90, 'question':80,
+# 'question' is the live conversation: the user is waiting on it, so it goes before background task planning and
+# execution (was 80, below them, so a running task made every reply wait; 2026-11-24). Never preempts a running lease.
+PRIORITIES = {'speech':120, 'recognition':110, 'question':105, 'planner':100, 'execution':90, 'coding':90,
               'cleanup':60, 'context':40, 'research':30, 'background':10}
 HELPERS = {'cleanup', 'context', 'background'}
 DEFAULTS = {'enabled':False, 'helper_gpu':False, 'primary_layers':12, 'codex_layers':9,

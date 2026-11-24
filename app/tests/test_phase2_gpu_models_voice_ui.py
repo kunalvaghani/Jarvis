@@ -57,7 +57,8 @@ def test_priority_torture_between_turns_and_cleanup_cpu_fallback(tmp_path):
     finally:
         owner.close()
         for thread in threads:thread.join(6)
-    assert not errors and order == ['planner','coding','question']
+    # Live conversation goes before background planning and coding (2026-11-24).
+    assert not errors and order == ['question','planner','coding']
     assert all(not thread.is_alive() for thread in threads)
     assert gpu.status(tmp_path)['status'] == 'idle'
 

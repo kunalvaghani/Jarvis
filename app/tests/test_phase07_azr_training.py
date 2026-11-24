@@ -198,10 +198,11 @@ def test_P07_foreground_gpu_check_reads_the_shared_lease_registry(monkeypatch, t
     assert trainer.foreground_gpu_busy() is False
     import os
     import psutil
+    from jarvis.gpu_scheduler import PRIORITIES
     gpu = tmp_path / '.jarvis-runtime' / 'gpu'
     gpu.mkdir(parents=True)
     row = {'token': 'a' * 32, 'pid': os.getpid(), 'birth': psutil.Process().create_time(), 'role': 'question',
-           'model': 'qwen3.5:9b', 'priority': 80, 'queued_at': 0}
+           'model': 'qwen3.5:9b', 'priority': PRIORITIES['question'], 'queued_at': 0}
     (gpu / 'state.json').write_text(json.dumps({'active': None, 'pending': [row]}), encoding='utf-8')
     assert trainer.foreground_gpu_busy() is True
     (gpu / 'state.json').write_text(json.dumps({'active': {**row, 'pid': 999999}, 'pending': []}), encoding='utf-8')

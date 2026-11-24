@@ -271,3 +271,42 @@ def test_windows_command_catalog_is_verified_once_and_rechecked_when_changed():
         wc._CATALOG['stamp'] = ('changed',)
         wc.catalog()
         assert verify.call_count == 2
+
+
+# 2026-11-24: conversation is answered on the spot (not queued); requests are told apart from statements.
+def test_conversation_skips_the_durable_queue_but_pending_replies_do_not():
+    from types import SimpleNamespace
+    from jarvis.actions import Actions
+    from jarvis.commands import Command
+    idle = SimpleNamespace(pending_question=None, pending_open=None)
+    assert Actions._answer_now(idle, Command('ask', 'how are you'))
+    assert Actions._answer_now(idle, Command('ask', 'latest news', 'web'))
+    assert Actions._answer_now(idle, Command('task', 'gello', 'unparsed'))
+    assert not Actions._answer_now(idle, Command('task', 'open notepad and write hello'))
+    assert not Actions._answer_now(idle, Command('open', 'chrome'))
+    waiting = SimpleNamespace(pending_question='Which folder?', pending_open=None)
+    assert not Actions._answer_now(waiting, Command('task', 'the second one', 'unparsed'))
+
+
+@pytest.mark.parametrize('text,kind', [
+    ('can you remind me at 5', 'task'), ('I want you to schedule a call with Rahul', 'task'),
+    ('please install vlc', 'task'), ('lower the brightness', 'task'),
+    ('I will call you later', None), ("I'll fix it myself tomorrow", None), ('that was funny', 'chat'),
+    ('it was a long day', 'chat'),
+])
+def test_requests_and_statements_without_a_model(text, kind):
+    from jarvis.conversation_intent import quick_kind
+    assert quick_kind(text) == kind
+
+
+def test_lead_in_before_a_known_command_runs_that_command():
+    from types import SimpleNamespace
+    import threading
+    from jarvis.actions import Actions
+    sent = []
+    fake = SimpleNamespace(generation=1, closed=threading.Event(), config={},
+                           submit=lambda command, expected_generation=None: sent.append(command))
+    Actions._route_unparsed(fake, "So I'll just cancel the task.")
+    assert sent[-1].kind == 'cancel_task'
+    Actions._route_unparsed(fake, 'could you stop that')
+    assert sent[-1].kind == 'cancel_current'
